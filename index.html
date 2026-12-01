@@ -30,8 +30,9 @@ bdi{direction:ltr}
 <div class="c"><h2>بک‌تست قواعد روی گذشته</h2>
 <label>هزینه هر معامله (اسپرد و لغزش، دلار قیمت)<input id="cost" type="number" inputmode="decimal" step="0.1" value="0.5"></label>
 <small>حدود ۱۱ درخواست؛ چند دقیقه طول می‌کشد. صفحه را باز و روشن نگه دارید.</small><button id="bt">اجرای بک‌تست</button><div id="btout"></div></div>
+<div class="c"><h2>آزمایشگاه استراتژی</h2><small>چند استراتژی جدا روی کندل ۱ ساعته؛ ۶۰٪ اول داده برای آموزش و ۴۰٪ آخر فقط برای آزمون نهایی. ۴ درخواست؛ حدود یک دقیقه.</small><button id="lab">اجرای آزمایشگاه</button><div id="labout"></div></div>
 <div class="c"><h2>دفتر سیگنال‌های زنده</h2><small>هر سیگنال زنده خودکار ذخیره می‌شود. بعداً نتیجه واقعی آن را می‌سنجیم؛ این راستی‌آزمایی صادقانه‌تری از بک‌تست است.</small><button id="jr">بررسی نتیجه سیگنال‌ها</button><div id="jrout"></div></div>
-<div id="out"></div><small>نسخه ۴</small>
+<div id="out"></div><small>نسخه ۵</small>
 <script>
 const TFS=[["1week","هفتگی",10080],["1day","روزانه",1440],["4h","۴ ساعت",240],["1h","۱ ساعت",60],["30min","۳۰ دقیقه",30],["15min","۱۵ دقیقه",15],["5min","۵ دقیقه",5]];
 const $=id=>document.getElementById(id), f=v=>Number.isFinite(v)?v.toFixed(2):"—";
@@ -191,9 +192,9 @@ function stats(t){
 const PAGES={"15min":6,"1h":2,"4h":1,"1day":1,"1week":1};
 let GAP=8500,RETRY=61000,lastCall=0;
 const wait=ms=>new Promise(s=>setTimeout(s,ms));
-async function history(tf,mins,key,status,warn){
+async function history(tf,mins,key,status,warn,pages=PAGES[tf]){
  let all=[];
- for(let page=0;page<PAGES[tf];page++){
+ for(let page=0;page<pages;page++){
   let part,tries=0;
   while(true){
    await wait(Math.max(0,lastCall+GAP-Date.now()));lastCall=Date.now();
@@ -205,7 +206,7 @@ async function history(tf,mins,key,status,warn){
    }
   }
   const older=all.length?part.filter(x=>x.t<all[0].t):part;
-  status(`دریافت ${tf}: بخش ${page+1} از ${PAGES[tf]}`);
+  status(`دریافت ${tf}: بخش ${page+1} از ${pages}`);
   if(!older.length)break;
   all=older.concat(all);
  }
@@ -283,5 +284,89 @@ $("jr").onclick=async()=>{
  $("jr").disabled=false;
 };
 renderJournal();
+
+// ===== آزمایشگاه استراتژی روی کندل ۱ ساعته =====
+function emaA(a,n){const k=2/(n+1);let e=a[0];return a.map(v=>e=v*k+e*(1-k))}
+function wilderA(a,n){const o=new Array(a.length).fill(NaN);if(a.length<=n)return o;let e=0;for(let i=1;i<=n;i++)e+=a[i];e/=n;o[n]=e;for(let i=n+1;i<a.length;i++){e=(e*(n-1)+a[i])/n;o[i]=e}return o}
+function prep(b){
+ const c=b.map(x=>x.c),d=c.map((v,i)=>i?v-c[i-1]:0);
+ const g=wilderA(d.map(v=>Math.max(v,0)),14),l=wilderA(d.map(v=>Math.max(-v,0)),14);
+ const rsi=g.map((v,i)=>l[i]===0?(v===0?50:100):100-100/(1+v/l[i]));
+ const atr=wilderA(b.map((x,i)=>i?Math.max(x.h-x.l,Math.abs(x.h-c[i-1]),Math.abs(x.l-c[i-1])):x.h-x.l),14);
+ const e12=emaA(c,12),e26=emaA(c,26),macd=e12.map((v,i)=>v-e26[i]);
+ const sh=[],sl=[];let ch=null,cl=null;
+ for(let i=0;i<b.length;i++){
+  sh.push(ch);sl.push(cl); // آخرین سقف/کف تأییدشده قبل از کندل i
+  const p=i-2;
+  if(p>=2){
+   const w=b.slice(p-2,p+3);
+   if(w.every((x,j)=>j===2||x.h<b[p].h))ch=b[p].h;
+   if(w.every((x,j)=>j===2||x.l>b[p].l))cl=b[p].l;
+  }
+ }
+ return {rsi,atr,e20:emaA(c,20),e50:emaA(c,50),e200:emaA(c,200),macd,sig:emaA(macd,9),sh,sl};
+}
+function sweepSig(b,P,i){
+ const s=P.sh[i],t=P.sl[i];
+ if(s!==null&&b[i].h>s&&b[i].c<s)return -1;
+ if(t!==null&&b[i].l<t&&b[i].c>t)return 1;
+ return 0;
+}
+const STRATS=[
+ ["EMA: برگشت به میانگین در جهت روند",(b,P)=>i=>P.e20[i]>P.e50[i]&&P.e50[i]>P.e200[i]&&b[i].l<=P.e20[i]&&b[i].c>P.e20[i]?1:P.e20[i]<P.e50[i]&&P.e50[i]<P.e200[i]&&b[i].h>=P.e20[i]&&b[i].c<P.e20[i]?-1:0],
+ ["شکست کانال ۲۰ کندلی",(b,P)=>i=>{let hh=-1e9,ll=1e9;for(let k=i-20;k<i;k++){hh=Math.max(hh,b[k].h);ll=Math.min(ll,b[k].l)}return b[i].c>hh?1:b[i].c<ll?-1:0}],
+ ["RSI: برگشت از اشباع",(b,P)=>i=>P.rsi[i-1]<30&&P.rsi[i]>=30?1:P.rsi[i-1]>70&&P.rsi[i]<=70?-1:0],
+ ["MACD: کراس",(b,P)=>i=>P.macd[i-1]<=P.sig[i-1]&&P.macd[i]>P.sig[i]?1:P.macd[i-1]>=P.sig[i-1]&&P.macd[i]<P.sig[i]?-1:0],
+ ["SMC: شکار نقدینگی",(b,P)=>i=>sweepSig(b,P,i)],
+ ["SMC: شکار نقدینگی در جهت روند",(b,P)=>i=>{const s=sweepSig(b,P,i);return s===1&&P.e50[i]>P.e200[i]||s===-1&&P.e50[i]<P.e200[i]?s:0}],
+ ["مرجع: ورود تصادفی",(b,P)=>{let s=12345;const r=()=>(s=(s*1664525+1013904223)%4294967296)/4294967296;return i=>r()<0.025?(r()<0.5?1:-1):0}]
+];
+// سیگنال روی بسته‌شدن کندل i، ورود در باز شدن i+1؛ حد ضرر ۱٫۵ ATR، هدف ۲ برابر ریسک، حداکثر ۱۰۰ کندل نگهداری
+function runStrategy(b,P,fn){
+ const tr=[];let i=220;
+ while(i<b.length-2){
+  const d=fn(i),risk=1.5*P.atr[i];
+  if(!d||!(risk>0)){i++;continue}
+  const entry=b[i+1].o,pos={dir:d,stop:entry-d*risk,target:entry+d*2*risk},last=Math.min(b.length-1,i+100);
+  let out=null,j=i+1;
+  for(;j<=last;j++){out=exitPrice(pos,b[j]);if(out!==null)break}
+  if(out===null){if(last<i+100)break;j=last;out=b[last].c}
+  tr.push({i:i+1,j,t:b[i+1].t,dir:d,pnl:d*(out-entry),risk});
+  i=j;
+ }
+ return tr;
+}
+function labRun(b,cost){
+ const P=prep(b),cut=Math.floor(b.length*0.6),strict=cost*3,rows=[];
+ const at=(l,c)=>stats(l.map(x=>({r:(x.pnl-c)/x.risk})));
+ for(const [name,mk] of STRATS){
+  const tr=runStrategy(b,P,mk(b,P)),A=tr.filter(x=>x.i<cut),B=tr.filter(x=>x.i>=cut);
+  const bt=B.map(x=>(x.pnl-strict)/x.risk),best=bt.length?Math.max(...bt):0;
+  rows.push({name,random:name.startsWith("مرجع"),train:at(A,cost),test:at(B,cost),trainS:at(A,strict),testS:at(B,strict),testNoBest:bt.reduce((s,v)=>s+v,0)-best});
+ }
+ for(const r of rows)r.pass=!r.random&&r.trainS.n>=30&&r.testS.n>=30&&r.trainS.avg>0&&r.testS.avg>0&&r.testNoBest>0;
+ return {rows,cut:b[cut].t,from:b[0].t,to:b.at(-1).t,n:b.length,strict};
+}
+function labReport(L,warn){
+ const day=x=>new Date(x).toLocaleDateString("fa-IR"),ok=L.rows.filter(r=>r.pass);
+ const part=(n,s)=>`${n}: ${s.n} معامله، میانگین <bdi>${s.n?f(s.avg):"—"}</bdi> R`;
+ return warn.map(w=>`<div class="dn">⚠️ ${w}</div>`).join("")+
+ `<div>بازه: ${day(L.from)} تا ${day(L.to)} (${L.n} کندل). مرز آموزش و آزمون: ${day(L.cut)}</div>`+
+ L.rows.map(r=>`<div class="c"><h2>${r.pass?"✅":"❌"} ${r.name}</h2>${part("آموزش",r.train)}<br>${part("آزمون",r.test)}<br><small>با هزینه ۳ برابر: آموزش <bdi>${r.trainS.n?f(r.trainS.avg):"—"}</bdi> | آزمون <bdi>${r.testS.n?f(r.testS.avg):"—"}</bdi> R | جمع آزمون بدون بهترین معامله <bdi>${f(r.testNoBest)}</bdi></small></div>`).join("")+
+ `<div class="big">${ok.length?`${ok.length} استراتژی در هر دو بخش با هزینه ۳ برابر مثبت ماند: ${ok.map(r=>r.name).join("، ")}. چون چند استراتژی آزمون شد، ممکن است شانسی باشد؛ فقط فرضیه‌ای برای دفتر زنده و دمو است.`:"هیچ استراتژی از آزمون سخت‌گیرانه رد نشد؛ برتری قابل‌اتکایی دیده نشد."}</div>`+
+ "<small>شرط قبولی: حداقل ۳۰ معامله در هر بخش، میانگین مثبت در آموزش و آزمون با هزینه ۳ برابر، و جمع مثبت آزمون بدون بهترین معامله. خروج‌ها برای همه یکسان است (حد ضرر ۱٫۵ ATR، هدف ۲ برابر ریسک). «مرجع تصادفی» نشان می‌دهد خود خروج‌ها و هزینه چقدر نتیجه را می‌کشند.</small>";
+}
+$("lab").onclick=async()=>{
+ const key=$("key").value.trim(),out=$("labout"),cost=+$("cost").value;
+ if(!key){out.textContent="کلید API را وارد کنید.";return}
+ if(!($("cost").value!==""&&cost>=0)){out.textContent="هزینه معامله را درست وارد کنید.";return}
+ $("lab").disabled=$("bt").disabled=$("go").disabled=true;out.textContent="در حال دریافت تاریخچه...";
+ try{
+  const warn=[],b=await history("1h",60,key,x=>out.textContent=x,warn,4);
+  if(b.length<600)throw new Error("تاریخچه کافی نیست.");
+  out.innerHTML=labReport(labRun(b,cost),warn);
+ }catch(e){out.textContent="خطا: "+e.message}
+ $("lab").disabled=$("bt").disabled=$("go").disabled=false;
+};
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");
 </script></body></html>
