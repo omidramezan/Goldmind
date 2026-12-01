@@ -26,7 +26,10 @@ bdi{direction:ltr}
 <input id="risk" type="number" inputmode="decimal" value="0.5" placeholder="درصد ریسک">
 <button id="go">تحلیل کن</button>
 </div>
-<div id="out"></div>
+<div class="c"><h2>بک‌تست قواعد روی گذشته</h2>
+<label>هزینه هر معامله (اسپرد و لغزش، دلار قیمت)<input id="cost" type="number" inputmode="decimal" step="0.1" value="0.5"></label>
+<button id="bt">اجرای بک‌تست</button><div id="btout"></div></div>
+<div id="out"></div><small>نسخه ۲</small>
 <script>
 const TFS=[["1week","هفتگی",10080],["1day","روزانه",1440],["4h","۴ ساعت",240],["1h","۱ ساعت",60],["30min","۳۰ دقیقه",30],["15min","۱۵ دقیقه",15],["5min","۵ دقیقه",5]];
 const $=id=>document.getElementById(id), f=v=>Number.isFinite(v)?v.toFixed(2):"—";
@@ -91,8 +94,8 @@ function evaluate(r,dir,opt){
 }
 
 function marketOpenFresh(t){return Date.now()-t<=35*60000}
-async function load(tf,mins,key){
- const u=`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${tf}&outputsize=300&timezone=UTC&apikey=${encodeURIComponent(key)}`;
+async function load(tf,mins,key,size=300){
+ const u=`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${tf}&outputsize=${size}&timezone=UTC&apikey=${encodeURIComponent(key)}`;
  const j=await (await fetch(u,{signal:AbortSignal.timeout(20000)})).json();
  if(j.status==="error"||!j.values)throw new Error(j.code===429?"محدودیت درخواست؛ یک دقیقه صبر کنید.":(j.message||"پاسخ نامعتبر"));
  let b=j.values.map(v=>({t:Date.parse(v.datetime.replace(" ","T")+(v.datetime.length>10?"Z":"T00:00:00Z")),o:+v.open,h:+v.high,l:+v.low,c:+v.close})).reverse();
@@ -131,6 +134,78 @@ $("go").onclick=async()=>{
   render(r,{news:$("news").checked,spread:$("spread").checked,fund:+$("fund").value,fresh:marketOpenFresh(r["15min"].time+15*60000)});
  }catch(e){out.textContent="خطا: "+e.message+" — هیچ قیمت جایگزینی نمایش داده نمی‌شود."}
  $("go").disabled=false;
+};
+
+// بک‌تست: در هر لحظه فقط کندل‌های بسته‌شده تا همان لحظه دیده می‌شوند
+const BT=[["15min",15],["1h",60],["4h",240],["1day",1440],["1week",10080]];
+// خروج در یک کندل؛ اگر حد ضرر و هدف هر دو لمس شوند، حد ضرر فرض می‌شود
+function exitPrice(p,x){
+ if(p.dir===1){if(x.o<=p.stop||x.o>=p.target)return x.o;if(x.l<=p.stop)return p.stop;if(x.h>=p.target)return p.target}
+ else{if(x.o>=p.stop||x.o<=p.target)return x.o;if(x.h>=p.stop)return p.stop;if(x.l<=p.target)return p.target}
+ return null;
+}
+async function backtest(data,cost,progress){
+ const bars=data["15min"],trades=[],idx={},cache={};let pos=null,steps=0,first=null;
+ for(let i=0;i<bars.length-1;i++){
+  if(progress&&i%200===0){progress(i/bars.length);await new Promise(s=>setTimeout(s))}
+  if(pos){
+   const x=bars[i],out=exitPrice(pos,x);
+   if(out!==null){trades.push({dir:pos.dir,t:pos.t,r:(pos.dir*(out-pos.entry)-cost)/pos.risk});pos=null}
+   if(pos)continue;
+  }
+  const T=bars[i].t+15*60000,r={"5min":{trend:0}};let ready=true;
+  for(const [k,m] of BT){
+   const a=data[k];let n=idx[k]||0;
+   while(n<a.length&&a[n].t+m*60000<=T)n++;
+   idx[k]=n;
+   if(n<60){ready=false;continue}
+   if(!cache[k]||cache[k].n!==n)cache[k]={n,v:null};
+  }
+  if(!ready)continue;
+  const get=k=>cache[k].v||(cache[k].v=analyze(data[k].slice(Math.max(0,idx[k]-299),idx[k])));
+  if(first===null)first=T;
+  steps++;
+  const d=get("1day").trend;
+  if(!d||get("4h").trend!==d||get("1week").trend===-d)continue;
+  for(const [k] of BT)r[k]=get(k);
+  const s=evaluate(r,d,{news:true,spread:true,fresh:true,fund:0});
+  const nx=bars[i+1];
+  if(!s.ok||nx.t-T>5*60000)continue;
+  const entry=nx.o,risk=d*(entry-s.stop);
+  if(risk<=0||d*(s.target-entry)/risk<2)continue; // قیمت ورود واقعی هم باید ۱ به ۲ بدهد
+  pos={dir:d,entry,stop:s.stop,target:s.target,risk,t:nx.t};
+ }
+ return {trades,steps,open:!!pos,from:first,to:bars.at(-1).t};
+}
+function stats(t){
+ let sum=0,peak=0,dd=0,win=0,loss=0,wins=0,streak=0,worst=0;
+ for(const x of t){
+  sum+=x.r;peak=Math.max(peak,sum);dd=Math.max(dd,peak-sum);
+  if(x.r>0){wins++;win+=x.r;streak=0}else{loss-=x.r;worst=Math.max(worst,++streak)}
+ }
+ return {n:t.length,winRate:t.length?100*wins/t.length:NaN,avg:t.length?sum/t.length:NaN,sum,dd,pf:loss?win/loss:NaN,worst};
+}
+$("bt").onclick=async()=>{
+ const key=$("key").value.trim(),out=$("btout"),cost=+$("cost").value;
+ if(!key){out.textContent="کلید API را وارد کنید.";return}
+ if(!($("cost").value!==""&&cost>=0)){out.textContent="هزینه معامله را درست وارد کنید.";return}
+ $("bt").disabled=$("go").disabled=true;out.textContent="در حال دریافت تاریخچه...";
+ try{
+  const got=await Promise.all(BT.map(([k,m])=>load(k,m,key,5000))),data={};
+  BT.forEach(([k],i)=>data[k]=got[i]);
+  const res=await backtest(data,cost,p=>out.textContent=`در حال محاسبه: ${Math.round(p*100)}٪`);
+  if(!res.steps)throw new Error("تاریخچه کافی برای بک‌تست دریافت نشد.");
+  const s=stats(res.trades),day=t=>new Date(t).toLocaleDateString("fa-IR");
+  const line=(n,v)=>`<tr><td>${n}</td><td><bdi>${v}</bdi></td></tr>`;
+  out.innerHTML=`<div>بازه: ${day(res.from)} تا ${day(res.to)}</div><table>`+
+   line("تعداد معامله بسته‌شده",s.n)+line("خرید / فروش",res.trades.filter(x=>x.dir===1).length+" / "+res.trades.filter(x=>x.dir===-1).length)+
+   line("درصد برد",s.n?s.winRate.toFixed(1)+"%":"—")+line("میانگین هر معامله (R)",f(s.avg))+line("جمع نتیجه (R)",f(s.sum))+
+   line("ضریب سود",f(s.pf))+line("بیشترین افت (R)",f(s.dd))+line("بیشترین باخت پشت‌سرهم",s.worst)+"</table>"+
+   (res.open?"<div>یک معامله باز مانده و حساب نشده است.</div>":"")+
+   `<div class="big">${s.n<30?"نمونه خیلی کم است؛ نمی‌شود درباره سودده بودن قضاوت کرد.":s.avg<=0?"در این بازه قواعد سودده نبوده‌اند.":"در این بازه نتیجه مثبت بوده؛ این برای آینده اثبات نیست."}</div>`+
+   "<small>R یعنی مقدار ریسک هر معامله. فرض‌ها: خبر و اسپرد مشکلی نداشته، بنیادی خنثی، امتیاز ۵ دقیقه حساب نشده، ورود در باز شدن کندل بعد. پس نتیجه دقیقاً معادل استفاده زنده نیست.</small>";
+ }catch(e){out.textContent="خطا: "+e.message}
+ $("bt").disabled=$("go").disabled=false;
 };
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");
 </script></body></html>
