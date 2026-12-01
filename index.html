@@ -20,6 +20,7 @@ bdi{direction:ltr}
 <input id="key" type="password" placeholder="کلید API از Twelve Data">
 <label class="k"><input type="checkbox" id="news">تقویم اقتصادی را دیدم: خبر مهمی نزدیک نیست</label>
 <label class="k"><input type="checkbox" id="spread">اسپرد بروکرم عادی است</label>
+<label class="k"><input type="checkbox" id="sess" checked>فقط سشن لندن و نیویورک (۰۷ تا ۲۱ UTC؛ حدود ۱۰:۳۰ تا ۰۰:۳۰ تهران)</label>
 <select id="fund"><option value="0">فضای بنیادی (DXY، بازده اوراق، اخبار): خنثی یا نامشخص</option>
 <option value="1">فضای بنیادی: به نفع طلا</option><option value="-1">فضای بنیادی: به ضرر طلا</option></select>
 <input id="bal" type="number" inputmode="decimal" placeholder="سرمایه (دلار) - اختیاری">
@@ -29,7 +30,8 @@ bdi{direction:ltr}
 <div class="c"><h2>بک‌تست قواعد روی گذشته</h2>
 <label>هزینه هر معامله (اسپرد و لغزش، دلار قیمت)<input id="cost" type="number" inputmode="decimal" step="0.1" value="0.5"></label>
 <small>حدود ۱۱ درخواست؛ چند دقیقه طول می‌کشد. صفحه را باز و روشن نگه دارید.</small><button id="bt">اجرای بک‌تست</button><div id="btout"></div></div>
-<div id="out"></div><small>نسخه ۳</small>
+<div class="c"><h2>دفتر سیگنال‌های زنده</h2><small>هر سیگنال زنده خودکار ذخیره می‌شود. بعداً نتیجه واقعی آن را می‌سنجیم؛ این راستی‌آزمایی صادقانه‌تری از بک‌تست است.</small><button id="jr">بررسی نتیجه سیگنال‌ها</button><div id="jrout"></div></div>
+<div id="out"></div><small>نسخه ۴</small>
 <script>
 const TFS=[["1week","هفتگی",10080],["1day","روزانه",1440],["4h","۴ ساعت",240],["1h","۱ ساعت",60],["30min","۳۰ دقیقه",30],["15min","۱۵ دقیقه",15],["5min","۵ دقیقه",5]];
 const $=id=>document.getElementById(id), f=v=>Number.isFinite(v)?v.toFixed(2):"—";
@@ -81,7 +83,7 @@ function evaluate(r,dir,opt){
  const inFvg=h1.fvg.some(z=>z.dir===dir&&entry>=z.lo-0.25*A&&entry<=z.hi+0.25*A);
  const confirm=(m15.recent&&m15.recent.dir===dir)||(m15.sweep&&m15.sweep.dir===dir);
  const must=[
-  ["خبر مهمی نزدیک نیست",opt.news],["اسپرد عادی است",opt.spread],["داده تازه است",opt.fresh],
+  ["خبر مهمی نزدیک نیست",opt.news],["اسپرد عادی است",opt.spread],["داده تازه است",opt.fresh],["ساعت سشن لندن / نیویورک",opt.session],
   ["روند روزانه و ۴ ساعته هم‌جهت",r["1day"].trend===dir&&r["4h"].trend===dir],
   ["هفتگی مخالف نیست",r["1week"].trend!==-dir],
   ["بنیادی مخالف نیست",opt.fund!==-dir],
@@ -108,7 +110,7 @@ async function load(tf,mins,key,size=300,end=null){
 const row=(t,v)=>`<div>${v?"✅":"❌"} ${t}</div>`;
 const tr=v=>v===1?'<span class="up">صعودی</span>':v===-1?'<span class="dn">نزولی</span>':'<span class="n">نامشخص</span>';
 function render(r,opt){
- const list=[evaluate(r,1,opt),evaluate(r,-1,opt)], sig=list.find(s=>s.ok);
+ const list=[evaluate(r,1,opt),evaluate(r,-1,opt)], sig=list.find(s=>s.ok);if(sig)saveSignal(sig);
  let h=`<div class="c"><div class="big">${sig?(sig.dir===1?'<span class="up">سناریوی خرید</span>':'<span class="dn">سناریوی فروش</span>'):"عدم معامله"}</div>`;
  if(sig){
   h+=`<div>ورود: <bdi>${f(sig.entry)}</bdi><br>حد ضرر: <bdi>${f(sig.stop)}</bdi><br>هدف: <bdi>${f(sig.target)}</bdi><br>ریسک به بازده: ۱ به ${f(sig.rr)}</div>`;
@@ -131,7 +133,7 @@ $("go").onclick=async()=>{
  try{
   const data=await Promise.all(TFS.map(([k,,m])=>load(k,m,key)));
   const r={};TFS.forEach(([k],i)=>r[k]=analyze(data[i]));
-  render(r,{news:$("news").checked,spread:$("spread").checked,fund:+$("fund").value,fresh:marketOpenFresh(r["15min"].time+15*60000)});
+  render(r,{news:$("news").checked,spread:$("spread").checked,fund:+$("fund").value,fresh:marketOpenFresh(r["15min"].time+15*60000),session:sessOK(Date.now())});
  }catch(e){out.textContent="خطا: "+e.message+" — هیچ قیمت جایگزینی نمایش داده نمی‌شود."}
  $("go").disabled=false;
 };
@@ -168,7 +170,7 @@ async function backtest(data,cost,progress){
   const d=get("1day").trend;
   if(!d||get("4h").trend!==d||get("1week").trend===-d)continue;
   for(const [k] of BT)r[k]=get(k);
-  const s=evaluate(r,d,{news:true,spread:true,fresh:true,fund:0});
+  const s=evaluate(r,d,{news:true,spread:true,fresh:true,fund:0,session:sessOK(T)});
   const nx=bars[i+1];
   if(!s.ok||nx.t-T>5*60000)continue;
   const entry=nx.o,risk=d*(entry-s.stop);
@@ -226,7 +228,7 @@ function report(res,warn){
   `<div class="big">${s.n<30?"نمونه خیلی کم است؛ نمی‌شود درباره سودده بودن قضاوت کرد.":s.avg<=0?"در این بازه قواعد سودده نبوده‌اند.":"در این بازه نتیجه مثبت بوده؛ این برای آینده اثبات نیست."}</div>`+
   head("نوع")+group("خرید",t.filter(x=>x.dir===1))+group("فروش",t.filter(x=>x.dir===-1))+"</table>"+
   head("ماه (فقط ماه‌های دارای معامله)")+[...months].map(([m,l])=>group(m,l)).join("")+"</table>"+
-  "<details><summary>فهرست معامله‌ها (زمان ورود به وقت گوشی)</summary>"+t.slice().reverse().map(x=>`<div class="c">${x.dir===1?"خرید":"فروش"} — ${new Date(x.t).toLocaleString("fa-IR")}<br>ورود: <bdi>${f(x.entry)}</bdi><br>حد ضرر: <bdi>${f(x.stop)}</bdi><br>هدف: <bdi>${f(x.target)}</bdi><br>نتیجه: <bdi class="${x.r>0?"up":"dn"}">${f(x.r)} R</bdi></div>`).join("")+"</details>"+
+  head("پایداری در زمان")+group("نیمه اول",t.slice(0,t.length>>1))+group("نیمه دوم",t.slice(t.length>>1))+"</table>"+"<details><summary>فهرست معامله‌ها (زمان ورود به وقت گوشی)</summary>"+t.slice().reverse().map(x=>`<div class="c">${x.dir===1?"خرید":"فروش"} — ${new Date(x.t).toLocaleString("fa-IR")}<br>ورود: <bdi>${f(x.entry)}</bdi><br>حد ضرر: <bdi>${f(x.stop)}</bdi><br>هدف: <bdi>${f(x.target)}</bdi><br>نتیجه: <bdi class="${x.r>0?"up":"dn"}">${f(x.r)} R</bdi></div>`).join("")+"</details>"+
   "<small>R یعنی مقدار ریسک هر معامله. فرض‌ها: خبر و اسپرد مشکلی نداشته، بنیادی خنثی، امتیاز ۵ دقیقه حساب نشده، ورود در باز شدن کندل بعد. پس نتیجه دقیقاً معادل استفاده زنده نیست.</small>";
 }
 $("bt").onclick=async()=>{
@@ -245,5 +247,41 @@ $("bt").onclick=async()=>{
  try{await lock?.release()}catch(e){}
  $("bt").disabled=$("go").disabled=false;
 };
+
+function inSession(ts){const d=new Date(ts),hr=d.getUTCHours(),w=d.getUTCDay();return w>=1&&w<=5&&hr>=7&&hr<21}
+function sessOK(ts){return !$("sess").checked||inSession(ts)}
+function jread(){try{return JSON.parse(localStorage.getItem("gm_journal")||"[]")}catch(e){return []}}
+function jwrite(a){try{localStorage.setItem("gm_journal",JSON.stringify(a))}catch(e){}}
+function saveSignal(s){
+ const a=jread();
+ if(a.some(x=>x.status==="open"&&x.dir===s.dir&&Date.now()-x.t<2*3600000))return;
+ a.push({t:Date.now(),dir:s.dir,entry:s.entry,stop:s.stop,target:s.target,risk:s.risk,status:"open"});
+ jwrite(a);renderJournal();
+}
+function renderJournal(){
+ const a=jread(),c=a.filter(x=>x.status==="closed"),st=stats(c);
+ $("jrout").innerHTML=(a.length?`<div>سیگنال ثبت‌شده: ${a.length} | بسته‌شده: ${c.length}${c.length?` | برد: ${st.winRate.toFixed(0)}% | جمع: ${f(st.sum)} R`:""}</div>`:"<div>هنوز سیگنالی ثبت نشده است.</div>")+
+ a.slice().reverse().slice(0,20).map(x=>`<div class="c">${x.dir===1?"خرید":"فروش"} — ${new Date(x.t).toLocaleString("fa-IR")}<br>ورود <bdi>${f(x.entry)}</bdi> | ضرر <bdi>${f(x.stop)}</bdi> | هدف <bdi>${f(x.target)}</bdi><br>${x.status==="open"?"باز":`<bdi class="${x.r>0?"up":"dn"}">${f(x.r)} R</bdi>`}</div>`).join("");
+}
+$("jr").onclick=async()=>{
+ const key=$("key").value.trim(),a=jread();
+ if(!key){$("jrout").textContent="کلید API را وارد کنید.";return}
+ if(!a.some(x=>x.status==="open")){renderJournal();return}
+ $("jr").disabled=true;
+ try{
+  const cs=await load("5min",5,key,1500),cost=+$("cost").value||0;
+  for(const j of a){
+   if(j.status!=="open")continue;
+   for(const x of cs){
+    if(x.t<j.t)continue;
+    const out=exitPrice(j,x);
+    if(out!==null){j.status="closed";j.r=(j.dir*(out-j.entry)-cost)/j.risk;break}
+   }
+  }
+  jwrite(a);renderJournal();
+ }catch(e){$("jrout").textContent="خطا: "+e.message}
+ $("jr").disabled=false;
+};
+renderJournal();
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");
 </script></body></html>
