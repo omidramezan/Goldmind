@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GoldMind AI</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#101216">
+<style>
+body{margin:0;padding:16px;background:#101216;color:#eee;font-family:Tahoma,sans-serif;line-height:1.8}
+.c{background:#1b1f27;border-radius:12px;padding:12px;margin:12px 0}
+h1{color:#e8b84b;margin:0;font-size:22px}h2{font-size:16px;margin:0 0 6px}
+input,select,button{width:100%;box-sizing:border-box;padding:12px;margin:5px 0;border-radius:8px;border:1px solid #444;background:#0c0e12;color:#eee;font-size:16px}
+button{background:#e8b84b;color:#111;font-weight:bold;border:0}
+label.k{display:flex;gap:8px;align-items:center}label.k input{width:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:5px;border-bottom:1px solid #333;text-align:right}
+.up{color:#4cd07d}.dn{color:#ff6b6b}.n{color:#aaa}.big{font-size:20px;font-weight:bold}small{color:#999}
+bdi{direction:ltr}
+</style></head><body>
+<h1>GoldMind AI</h1>
+<small>آموزشی و فرضی؛ هیچ سفارشی ارسال نمی‌شود. سودآوری این قواعد بک‌تست نشده است.</small>
+<div class="c">
+<input id="key" type="password" placeholder="کلید API از Twelve Data">
+<label class="k"><input type="checkbox" id="news">تقویم اقتصادی را دیدم: خبر مهمی نزدیک نیست</label>
+<label class="k"><input type="checkbox" id="spread">اسپرد بروکرم عادی است</label>
+<select id="fund"><option value="0">فضای بنیادی (DXY، بازده اوراق، اخبار): خنثی یا نامشخص</option>
+<option value="1">فضای بنیادی: به نفع طلا</option><option value="-1">فضای بنیادی: به ضرر طلا</option></select>
+<input id="bal" type="number" inputmode="decimal" placeholder="سرمایه (دلار) - اختیاری">
+<input id="risk" type="number" inputmode="decimal" value="0.5" placeholder="درصد ریسک">
+<button id="go">تحلیل کن</button>
+</div>
+<div id="out"></div>
+<script>
+const TFS=[["1week","هفتگی",10080],["1day","روزانه",1440],["4h","۴ ساعت",240],["1h","۱ ساعت",60],["30min","۳۰ دقیقه",30],["15min","۱۵ دقیقه",15],["5min","۵ دقیقه",5]];
+const $=id=>document.getElementById(id), f=v=>Number.isFinite(v)?v.toFixed(2):"—";
+try{$("key").value=localStorage.getItem("gm_key")||""}catch(e){}
+
+function ema(a,n){const k=2/(n+1);let e=a[0];return a.map(v=>e=v*k+e*(1-k))}
+function wilder(a,n){let e=a.slice(0,n).reduce((s,v)=>s+v,0)/n;for(const v of a.slice(n))e=(e*(n-1)+v)/n;return e}
+function analyze(b){
+ const c=b.map(x=>x.c), last=c.at(-1), e20=ema(c,20).at(-1), e50=ema(c,50).at(-1);
+ const d=c.slice(1).map((v,i)=>v-c[i]);
+ const g=wilder(d.map(v=>Math.max(v,0)),14), l=wilder(d.map(v=>Math.max(-v,0)),14);
+ const rsi=l===0?(g===0?50:100):100-100/(1+g/l);
+ const atr=wilder(b.slice(1).map((x,i)=>Math.max(x.h-x.l,Math.abs(x.h-b[i].c),Math.abs(x.l-b[i].c))),14);
+ const macdLine=ema(c,12).map((v,i)=>v-ema(c,26)[i]), macd=macdLine.at(-1)-ema(macdLine,9).at(-1);
+ // سقف/کف فقط پس از ۲ کندل تأیید می‌شود (بدون نگاه به آینده)
+ const highs=[],lows=[];let sh=null,sl=null,dir=0,event=null,sweep=null;
+ for(let i=4;i<b.length;i++){
+  const p=i-2,w=b.slice(p-2,p+3);
+  if(w.every((x,j)=>j===2||x.h<b[p].h)){sh=b[p].h;highs.push(sh)}
+  if(w.every((x,j)=>j===2||x.l>b[p].l)){sl=b[p].l;lows.push(sl)}
+  const x=b[i];
+  if(sh!==null&&x.h>sh&&x.c<sh)sweep={dir:-1,i};
+  if(sl!==null&&x.l<sl&&x.c>sl)sweep={dir:1,i};
+  if(sh!==null&&x.c>sh){event={type:dir===-1?"CHoCH":"BOS",dir:1,i};dir=1;sh=null}
+  else if(sl!==null&&x.c<sl){event={type:dir===1?"CHoCH":"BOS",dir:-1,i};dir=-1;sl=null}
+ }
+ const fvg=[];
+ for(let i=2;i<b.length;i++){
+  let z=null;
+  if(b[i].l>b[i-2].h)z={dir:1,lo:b[i-2].h,hi:b[i].l};
+  if(b[i].h<b[i-2].l)z={dir:-1,lo:b[i].h,hi:b[i-2].l};
+  if(z&&!b.slice(i+1).some(x=>z.dir===1?x.l<=z.lo:x.h>=z.hi))fvg.push(z);
+ }
+ const trend=last>e50&&e20>e50&&dir>=0?1:last<e50&&e20<e50&&dir<=0?-1:0;
+ const fresh=o=>o&&b.length-1-o.i<=10?o:null;
+ return {last,e20,e50,rsi,atr,macd,highs,lows,fvg,trend,event,recent:fresh(event),sweep:fresh(sweep),time:b.at(-1).t};
+}
+
+function evaluate(r,dir,opt){
+ const h1=r["1h"],m15=r["15min"],entry=m15.last,A=h1.atr;
+ const sup=h1.lows.concat(r["4h"].lows).filter(v=>v<entry), res=h1.highs.concat(r["4h"].highs).filter(v=>v>entry);
+ const near=dir===1?(sup.length?Math.max(...sup):null):(res.length?Math.min(...res):null);
+ const opposite=dir===1?(res.length?Math.min(...res):null):(sup.length?Math.max(...sup):null);
+ const swings=(dir===1?m15.lows:m15.highs).slice().reverse();
+ const sw=swings.find(v=>dir*(entry-v)>0);
+ const stop=sw===undefined?null:sw-dir*0.25*m15.atr;
+ const risk=stop===null?null:Math.abs(entry-stop);
+ const rr=risk&&opposite!==null?Math.abs(opposite-entry)/risk:null;
+ const inFvg=h1.fvg.some(z=>z.dir===dir&&entry>=z.lo-0.25*A&&entry<=z.hi+0.25*A);
+ const confirm=(m15.recent&&m15.recent.dir===dir)||(m15.sweep&&m15.sweep.dir===dir);
+ const must=[
+  ["خبر مهمی نزدیک نیست",opt.news],["اسپرد عادی است",opt.spread],["داده تازه است",opt.fresh],
+  ["روند روزانه و ۴ ساعته هم‌جهت",r["1day"].trend===dir&&r["4h"].trend===dir],
+  ["هفتگی مخالف نیست",r["1week"].trend!==-dir],
+  ["بنیادی مخالف نیست",opt.fund!==-dir],
+  ["قیمت نزدیک سطح یا FVG",(near!==null&&Math.abs(entry-near)<=A)||inFvg],
+  ["تأیید ۱۵ دقیقه (BOS / CHoCH / شکار نقدینگی)",!!confirm],
+  ["ریسک به بازده حداقل ۱ به ۲",rr!==null&&rr>=2]];
+ const extra=[["MACD یک‌ساعته هم‌جهت",dir*h1.macd>0],["RSI یک‌ساعته در اشباع نیست",dir===1?h1.rsi<70:h1.rsi>30],
+  ["۵ دقیقه هم‌جهت",r["5min"].trend===dir],["بنیادی موافق است",opt.fund===dir]];
+ return {dir,entry,stop,target:opposite,risk,rr,must,extra,ok:must.every(x=>x[1])&&extra.filter(x=>x[1]).length>=2};
+}
+
+function marketOpenFresh(t){return Date.now()-t<=35*60000}
+async function load(tf,mins,key){
+ const u=`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${tf}&outputsize=300&timezone=UTC&apikey=${encodeURIComponent(key)}`;
+ const j=await (await fetch(u,{signal:AbortSignal.timeout(20000)})).json();
+ if(j.status==="error"||!j.values)throw new Error(j.code===429?"محدودیت درخواست؛ یک دقیقه صبر کنید.":(j.message||"پاسخ نامعتبر"));
+ let b=j.values.map(v=>({t:Date.parse(v.datetime.replace(" ","T")+(v.datetime.length>10?"Z":"T00:00:00Z")),o:+v.open,h:+v.high,l:+v.low,c:+v.close})).reverse();
+ if(b.some(x=>![x.t,x.o,x.h,x.l,x.c].every(Number.isFinite)))throw new Error("داده ناقص");
+ if(Date.now()<b.at(-1).t+mins*60000)b.pop(); // کندل باز حذف می‌شود
+ if(b.length<60)throw new Error("کندل کافی نیست ("+tf+")");
+ return b;
+}
+
+const row=(t,v)=>`<div>${v?"✅":"❌"} ${t}</div>`;
+const tr=v=>v===1?'<span class="up">صعودی</span>':v===-1?'<span class="dn">نزولی</span>':'<span class="n">نامشخص</span>';
+function render(r,opt){
+ const list=[evaluate(r,1,opt),evaluate(r,-1,opt)], sig=list.find(s=>s.ok);
+ let h=`<div class="c"><div class="big">${sig?(sig.dir===1?'<span class="up">سناریوی خرید</span>':'<span class="dn">سناریوی فروش</span>'):"عدم معامله"}</div>`;
+ if(sig){
+  h+=`<div>ورود: <bdi>${f(sig.entry)}</bdi><br>حد ضرر: <bdi>${f(sig.stop)}</bdi><br>هدف: <bdi>${f(sig.target)}</bdi><br>ریسک به بازده: ۱ به ${f(sig.rr)}</div>`;
+  const money=+$("bal").value*(+$("risk").value)/100;
+  if(money>0)h+=`<div>مبلغ ریسک: ${f(money)} دلار<br>حجم تقریبی: ${(Math.floor(money/(sig.risk*100)*100)/100).toFixed(2)} لات (هر لات ۱۰۰ اونس فرض شده؛ با بروکر بررسی کنید. صفر یعنی معامله نکنید)</div>`;
+ }
+ h+=`<small>قیمت آخرین کندل بسته ۵ دقیقه: <bdi>${f(r["5min"].last)}</bdi><br>زمان آن: <bdi>${new Date(r["5min"].time).toLocaleString("fa-IR")}</bdi><br>آخرین دریافت: ${new Date().toLocaleString("fa-IR")}</small></div>`;
+ for(const s of list)h+=`<div class="c"><h2>چک‌لیست ${s.dir===1?"خرید":"فروش"}</h2>${s.must.map(x=>row(...x)).join("")}<small>امتیازی (حداقل ۲ مورد):</small>${s.extra.map(x=>row(...x)).join("")}</div>`;
+ h+='<div class="c"><table><tr><th>تایم</th><th>روند</th><th>ساختار</th><th>RSI</th><th>ATR</th></tr>'+TFS.map(([k,n])=>`<tr><td>${n}</td><td>${tr(r[k].trend)}</td><td><bdi>${r[k].event?r[k].event.type+(r[k].event.dir===1?" ↑":" ↓"):"—"}</bdi></td><td>${r[k].rsi.toFixed(0)}</td><td>${f(r[k].atr)}</td></tr>`).join("")+"</table></div>";
+ const h1=r["1h"],p=r["5min"].last,s=h1.lows.filter(v=>v<p),q=h1.highs.filter(v=>v>p);
+ h+=`<div class="c"><h2>سطوح ۱ ساعته</h2>حمایت: <bdi>${s.length?f(Math.max(...s)):"—"}</bdi><br>مقاومت: <bdi>${q.length?f(Math.min(...q)):"—"}</bdi><br>${h1.fvg.slice(-3).map(z=>`FVG ${z.dir===1?"صعودی":"نزولی"}: <bdi>${f(z.lo)} - ${f(z.hi)}</bdi>`).join("<br>")}</div>`;
+ $("out").innerHTML=h;
+}
+
+$("go").onclick=async()=>{
+ const key=$("key").value.trim(), out=$("out");
+ if(!key){out.textContent="کلید API را وارد کنید.";return}
+ try{localStorage.setItem("gm_key",key)}catch(e){}
+ $("go").disabled=true;out.textContent="در حال دریافت داده...";
+ try{
+  const data=await Promise.all(TFS.map(([k,,m])=>load(k,m,key)));
+  const r={};TFS.forEach(([k],i)=>r[k]=analyze(data[i]));
+  render(r,{news:$("news").checked,spread:$("spread").checked,fund:+$("fund").value,fresh:marketOpenFresh(r["15min"].time+15*60000)});
+ }catch(e){out.textContent="خطا: "+e.message+" — هیچ قیمت جایگزینی نمایش داده نمی‌شود."}
+ $("go").disabled=false;
+};
+if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");
+</script></body></html>
