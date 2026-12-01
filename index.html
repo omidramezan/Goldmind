@@ -28,8 +28,8 @@ bdi{direction:ltr}
 </div>
 <div class="c"><h2>بک‌تست قواعد روی گذشته</h2>
 <label>هزینه هر معامله (اسپرد و لغزش، دلار قیمت)<input id="cost" type="number" inputmode="decimal" step="0.1" value="0.5"></label>
-<button id="bt">اجرای بک‌تست</button><div id="btout"></div></div>
-<div id="out"></div><small>نسخه ۲</small>
+<small>حدود ۱۱ درخواست؛ چند دقیقه طول می‌کشد. صفحه را باز و روشن نگه دارید.</small><button id="bt">اجرای بک‌تست</button><div id="btout"></div></div>
+<div id="out"></div><small>نسخه ۳</small>
 <script>
 const TFS=[["1week","هفتگی",10080],["1day","روزانه",1440],["4h","۴ ساعت",240],["1h","۱ ساعت",60],["30min","۳۰ دقیقه",30],["15min","۱۵ دقیقه",15],["5min","۵ دقیقه",5]];
 const $=id=>document.getElementById(id), f=v=>Number.isFinite(v)?v.toFixed(2):"—";
@@ -94,8 +94,8 @@ function evaluate(r,dir,opt){
 }
 
 function marketOpenFresh(t){return Date.now()-t<=35*60000}
-async function load(tf,mins,key,size=300){
- const u=`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${tf}&outputsize=${size}&timezone=UTC&apikey=${encodeURIComponent(key)}`;
+async function load(tf,mins,key,size=300,end=null){
+ const u=`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${tf}&outputsize=${size}&timezone=UTC&apikey=${encodeURIComponent(key)}`+(end?`&end_date=${encodeURIComponent(new Date(end).toISOString().slice(0,19).replace("T"," "))}`:"");
  const j=await (await fetch(u,{signal:AbortSignal.timeout(20000)})).json();
  if(j.status==="error"||!j.values)throw new Error(j.code===429?"محدودیت درخواست؛ یک دقیقه صبر کنید.":(j.message||"پاسخ نامعتبر"));
  let b=j.values.map(v=>({t:Date.parse(v.datetime.replace(" ","T")+(v.datetime.length>10?"Z":"T00:00:00Z")),o:+v.open,h:+v.high,l:+v.low,c:+v.close})).reverse();
@@ -150,7 +150,7 @@ async function backtest(data,cost,progress){
   if(progress&&i%200===0){progress(i/bars.length);await new Promise(s=>setTimeout(s))}
   if(pos){
    const x=bars[i],out=exitPrice(pos,x);
-   if(out!==null){trades.push({dir:pos.dir,t:pos.t,r:(pos.dir*(out-pos.entry)-cost)/pos.risk});pos=null}
+   if(out!==null){trades.push({dir:pos.dir,t:pos.t,entry:pos.entry,stop:pos.stop,target:pos.target,r:(pos.dir*(out-pos.entry)-cost)/pos.risk});pos=null}
    if(pos)continue;
   }
   const T=bars[i].t+15*60000,r={"5min":{trend:0}};let ready=true;
@@ -185,26 +185,64 @@ function stats(t){
  }
  return {n:t.length,winRate:t.length?100*wins/t.length:NaN,avg:t.length?sum/t.length:NaN,sum,dd,pf:loss?win/loss:NaN,worst};
 }
+// تاریخچه چندمرحله‌ای با رعایت محدودیت ۸ درخواست در دقیقه
+const PAGES={"15min":6,"1h":2,"4h":1,"1day":1,"1week":1};
+let GAP=8500,RETRY=61000,lastCall=0;
+const wait=ms=>new Promise(s=>setTimeout(s,ms));
+async function history(tf,mins,key,status,warn){
+ let all=[];
+ for(let page=0;page<PAGES[tf];page++){
+  let part,tries=0;
+  while(true){
+   await wait(Math.max(0,lastCall+GAP-Date.now()));lastCall=Date.now();
+   try{part=await load(tf,mins,key,5000,all.length?all[0].t-1000:null);break}
+   catch(e){
+    if(e.message.startsWith("محدودیت")&&++tries<=3){status("محدودیت سرویس؛ حدود یک دقیقه صبر...");await wait(RETRY);continue}
+    if(!all.length)throw e;
+    warn.push(`تاریخچه ${tf} کوتاه‌تر شد: ${e.message}`);return all;
+   }
+  }
+  const older=all.length?part.filter(x=>x.t<all[0].t):part;
+  status(`دریافت ${tf}: بخش ${page+1} از ${PAGES[tf]}`);
+  if(!older.length)break;
+  all=older.concat(all);
+ }
+ return all;
+}
+function report(res,warn){
+ const t=res.trades,s=stats(t),day=x=>new Date(x).toLocaleDateString("fa-IR");
+ const pct=v=>Number.isFinite(v)?v.toFixed(1)+"%":"—";
+ const line=(n,v)=>`<tr><td>${n}</td><td><bdi>${v}</bdi></td></tr>`;
+ const group=(name,list)=>{const g=stats(list);return `<tr><td>${name}</td><td>${g.n}</td><td>${pct(g.winRate)}</td><td><bdi>${g.n?f(g.sum):"—"}</bdi></td></tr>`};
+ const head=n=>`<table><tr><th>${n}</th><th>تعداد</th><th>برد</th><th>جمع R</th></tr>`;
+ const months=new Map();
+ for(const x of t){const m=new Date(x.t).toLocaleDateString("fa-IR",{year:"numeric",month:"long"});if(!months.has(m))months.set(m,[]);months.get(m).push(x)}
+ const best=t.length?Math.max(...t.map(x=>x.r)):0;
+ return warn.map(w=>`<div class="dn">⚠️ ${w}</div>`).join("")+
+  `<div>بازه آزمایش‌شده: ${day(res.from)} تا ${day(res.to)}</div><table>`+
+  line("تعداد معامله بسته‌شده",s.n)+line("درصد برد",pct(s.winRate))+line("میانگین هر معامله (R)",f(s.avg))+line("جمع نتیجه (R)",f(s.sum))+
+  line("جمع بدون بهترین معامله (R)",s.n?f(s.sum-best):"—")+line("ضریب سود",f(s.pf))+line("بیشترین افت (R)",f(s.dd))+line("بیشترین باخت پشت‌سرهم",s.worst)+"</table>"+
+  (res.open?"<div>یک معامله باز مانده و حساب نشده است.</div>":"")+
+  `<div class="big">${s.n<30?"نمونه خیلی کم است؛ نمی‌شود درباره سودده بودن قضاوت کرد.":s.avg<=0?"در این بازه قواعد سودده نبوده‌اند.":"در این بازه نتیجه مثبت بوده؛ این برای آینده اثبات نیست."}</div>`+
+  head("نوع")+group("خرید",t.filter(x=>x.dir===1))+group("فروش",t.filter(x=>x.dir===-1))+"</table>"+
+  head("ماه (فقط ماه‌های دارای معامله)")+[...months].map(([m,l])=>group(m,l)).join("")+"</table>"+
+  "<details><summary>فهرست معامله‌ها (زمان ورود به وقت گوشی)</summary>"+t.slice().reverse().map(x=>`<div class="c">${x.dir===1?"خرید":"فروش"} — ${new Date(x.t).toLocaleString("fa-IR")}<br>ورود: <bdi>${f(x.entry)}</bdi><br>حد ضرر: <bdi>${f(x.stop)}</bdi><br>هدف: <bdi>${f(x.target)}</bdi><br>نتیجه: <bdi class="${x.r>0?"up":"dn"}">${f(x.r)} R</bdi></div>`).join("")+"</details>"+
+  "<small>R یعنی مقدار ریسک هر معامله. فرض‌ها: خبر و اسپرد مشکلی نداشته، بنیادی خنثی، امتیاز ۵ دقیقه حساب نشده، ورود در باز شدن کندل بعد. پس نتیجه دقیقاً معادل استفاده زنده نیست.</small>";
+}
 $("bt").onclick=async()=>{
  const key=$("key").value.trim(),out=$("btout"),cost=+$("cost").value;
  if(!key){out.textContent="کلید API را وارد کنید.";return}
  if(!($("cost").value!==""&&cost>=0)){out.textContent="هزینه معامله را درست وارد کنید.";return}
  $("bt").disabled=$("go").disabled=true;out.textContent="در حال دریافت تاریخچه...";
+ let lock=null;try{lock=await navigator.wakeLock.request("screen")}catch(e){}
  try{
-  const got=await Promise.all(BT.map(([k,m])=>load(k,m,key,5000))),data={};
-  BT.forEach(([k],i)=>data[k]=got[i]);
+  const data={},warn=[];
+  for(const [k,m] of BT)data[k]=await history(k,m,key,x=>out.textContent=x,warn);
   const res=await backtest(data,cost,p=>out.textContent=`در حال محاسبه: ${Math.round(p*100)}٪`);
   if(!res.steps)throw new Error("تاریخچه کافی برای بک‌تست دریافت نشد.");
-  const s=stats(res.trades),day=t=>new Date(t).toLocaleDateString("fa-IR");
-  const line=(n,v)=>`<tr><td>${n}</td><td><bdi>${v}</bdi></td></tr>`;
-  out.innerHTML=`<div>بازه: ${day(res.from)} تا ${day(res.to)}</div><table>`+
-   line("تعداد معامله بسته‌شده",s.n)+line("خرید / فروش",res.trades.filter(x=>x.dir===1).length+" / "+res.trades.filter(x=>x.dir===-1).length)+
-   line("درصد برد",s.n?s.winRate.toFixed(1)+"%":"—")+line("میانگین هر معامله (R)",f(s.avg))+line("جمع نتیجه (R)",f(s.sum))+
-   line("ضریب سود",f(s.pf))+line("بیشترین افت (R)",f(s.dd))+line("بیشترین باخت پشت‌سرهم",s.worst)+"</table>"+
-   (res.open?"<div>یک معامله باز مانده و حساب نشده است.</div>":"")+
-   `<div class="big">${s.n<30?"نمونه خیلی کم است؛ نمی‌شود درباره سودده بودن قضاوت کرد.":s.avg<=0?"در این بازه قواعد سودده نبوده‌اند.":"در این بازه نتیجه مثبت بوده؛ این برای آینده اثبات نیست."}</div>`+
-   "<small>R یعنی مقدار ریسک هر معامله. فرض‌ها: خبر و اسپرد مشکلی نداشته، بنیادی خنثی، امتیاز ۵ دقیقه حساب نشده، ورود در باز شدن کندل بعد. پس نتیجه دقیقاً معادل استفاده زنده نیست.</small>";
+  out.innerHTML=report(res,warn);
  }catch(e){out.textContent="خطا: "+e.message}
+ try{await lock?.release()}catch(e){}
  $("bt").disabled=$("go").disabled=false;
 };
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");
